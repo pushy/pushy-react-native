@@ -279,6 +279,85 @@ RCT_EXPORT_METHOD(setAppId:(NSString *)appId)
     [[self getPushyInstance] setAppId:appId];
 }
 
+// View controller that should present an in-app alert
+- (UIViewController *)foregroundViewController
+{
+    // Window that currently owns the visible interface
+    UIWindow *keyWindow = nil;
+
+    // Scene-based apps keep the window on the window scene, not the app delegate
+    if (@available(iOS 13.0, *)) {
+        // Search connected scenes for the active key window
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            // Skip scenes that do not host windows
+            if (![scene isKindOfClass:[UIWindowScene class]]) {
+                // Continue to the next scene
+                continue;
+            }
+
+            // Cast to the window scene type
+            UIWindowScene *windowScene = (UIWindowScene *)scene;
+
+            // Walk this scene's windows
+            for (UIWindow *window in windowScene.windows) {
+                // Prefer the key window
+                if (window.isKeyWindow) {
+                    // Keep this window
+                    keyWindow = window;
+                    // Stop scanning windows
+                    break;
+                }
+            }
+
+            // Stop once a key window is found
+            if (keyWindow != nil) {
+                // Leave the scene loop
+                break;
+            }
+
+            // Fall back to the first window of the foreground scene
+            if (windowScene.activationState == UISceneActivationStateForegroundActive && windowScene.windows.count > 0) {
+                // Use the foreground scene window
+                keyWindow = windowScene.windows.firstObject;
+            }
+        }
+    }
+
+    // Classic app delegates still publish a window property
+    if (keyWindow == nil) {
+        // Read the delegate without assuming it implements window
+        id delegate = [UIApplication sharedApplication].delegate;
+
+        // Swift scene AppDelegates do not respond to window
+        if ([delegate respondsToSelector:@selector(window)]) {
+            // Use the delegate window when it exists
+            keyWindow = [delegate window];
+        }
+    }
+
+    // Pre-scene fallback for the application key window
+    if (keyWindow == nil) {
+        // keyWindow is deprecated on newer SDKs but required below iOS 13
+        #pragma clang diagnostic push
+        #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        // Read the legacy key window
+        keyWindow = [UIApplication sharedApplication].keyWindow;
+        #pragma clang diagnostic pop
+    }
+
+    // Start at the window root
+    UIViewController *viewController = keyWindow.rootViewController;
+
+    // Present above any controller that is already on screen
+    while (viewController.presentedViewController != nil) {
+        // Move to the top-most presented controller
+        viewController = viewController.presentedViewController;
+    }
+
+    // Return the controller that can present the alert
+    return viewController;
+}
+
 RCT_EXPORT_METHOD(notify:(NSString *)title message:(NSString *)message payload:(NSObject *)payload)
 {
     // Run on main thread
@@ -295,8 +374,14 @@ RCT_EXPORT_METHOD(notify:(NSString *)title message:(NSString *)message payload:(
                           style:UIAlertActionStyleDefault
                           handler:nil]];
         
-        // Show the alert dialog
-        [[UIApplication sharedApplication].delegate.window.rootViewController presentViewController:alert animated:YES completion:nil];
+        // Resolve a presenter that does not depend on AppDelegate.window
+        UIViewController *viewController = [self foregroundViewController];
+
+        // Skip presentation when no interface is available yet
+        if (viewController != nil) {
+            // Show the alert dialog
+            [viewController presentViewController:alert animated:YES completion:nil];
+        }
     });
 }
 
